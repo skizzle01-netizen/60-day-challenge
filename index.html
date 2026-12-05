@@ -65,12 +65,19 @@ main{padding-top:16px}
 .bar{height:8px;border-radius:9px;background:var(--soft);overflow:hidden;margin-top:4px}
 .bar i{display:block;height:100%;background:var(--c);border-radius:9px;transition:width .4s}
 .bar i.neg{background:var(--bad)}
+.wt{margin-top:12px;padding-top:4px;border-top:1px solid var(--line)}
+.lost b{font-size:17px}
+#startCard{display:flex;align-items:center;gap:12px;margin:-8px 0 20px;padding:10px 14px}
+#startCard label{flex:1;font-weight:700}
+#startCard label .s{display:block;font-size:13px;color:var(--mute);font-weight:500}
+#startCard input{width:110px;min-height:44px;font:inherit;font-size:18px;text-align:right;padding:0 10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
 @media(max-width:420px){.pc{padding:12px}.stat{font-size:13px}}
 </style>
 <section id="v-dashboard" class="view">
   <div id="countdown" class="card countdown" hidden></div>
   <div class="day-head"><div><div class="mute small" id="dayLabel"></div><div class="big num" id="dayBig"></div></div><div class="mute small num" id="daysLeft"></div></div>
   <div class="board" id="board"></div>
+  <div class="card" id="startCard" hidden><label for="stIn">My starting weight<span class="s">Pounds. Current weight comes from your latest Friday weigh-in.</span></label><input id="stIn" type="number" inputmode="decimal" min="0" step="0.1" placeholder="lb"></div>
 
   <style>
   .nav{display:flex;gap:8px;align-items:center;margin-bottom:12px}
@@ -269,7 +276,7 @@ addEventListener('hashchange',()=>{scrollTo(0,0);route()});
 // ---------- render ----------
 function render(){
   today=todayET();
-  renderTop();renderBoard();renderHabits();
+  renderTop();renderBoard();renderStart();renderHabits();
   if($('#v-calendar').classList.contains('on'))renderCal();
   if($('#v-results').classList.contains('on'))renderResults();
   renderRules();
@@ -285,6 +292,10 @@ function renderTop(){
   const w=$('#who');if(myName){w.hidden=false;w.innerHTML=`<i class="dot" style="background:${COLORS[myName]}"></i>${esc(myName)}`}else if(!myEmail)w.hidden=true
 }
 function bar(v,max,neg){const p=Math.max(0,Math.min(100,v/max*100));return `<div class="bar"><i class="${v<0?'neg':''}" style="width:${v<0?Math.min(100,-v/max*100):p}%"></i></div>`}
+function wInfo(n){const d=daysOf(n);let cur=null,curD=null;for(const f of DAYS)if(f<=today&&isFri(f)&&d[f]&&d[f].wt!=null){cur=+d[f].wt;curD=f}
+  const p=people[n]||{},st=n===myName&&startLocal!=null?(startLocal===''?null:+startLocal):(p.start!=null?+p.start:null);
+  const base=st!=null?st:null;return {start:st,cur,curD,lost:base!=null&&cur!=null?Math.round((base-cur)*10)/10:null}}
+const lostTxt=l=>l==null?'—':l>0?fmt(l)+' lb':l<0?'+'+fmt(-l)+' gained':'0 lb';
 function renderBoard(){
   const i=idx(today),wk=Math.max(0,Math.min(NWEEKS-1,Math.floor(i/7))),inRange=i>=0&&i<NDAYS;
   $('#board').innerHTML=PEOPLE.map(n=>{
@@ -295,7 +306,10 @@ function renderBoard(){
     <div class="stat"><span>Overall</span><b class="num">${fmt(Math.round(pct*10)/10)}%</b></div>
     <div class="stat"><span>Today</span><b class="num">${inRange?(td?fmt(td.pts)+' / 4':'not logged'):'—'}</b></div>
     <div class="stat"><span>Week ${wk+1}</span><b class="num">${fmt(W.pts)} / ${W.max}</b></div>${bar(W.pts,W.max)}
-    <div class="stat"><span>Workouts</span><b class="num">${W.cred} / 5</b></div>${bar(W.cred,5)}</div>`}).join('');
+    <div class="stat"><span>Workouts</span><b class="num">${W.cred} / 5</b></div>${bar(W.cred,5)}
+    ${(()=>{const w=wInfo(n);return `<div class="wt"><div class="stat"><span>Start</span><b class="num">${w.start!=null?esc(fmt(w.start))+' lb':'not set'}</b></div>
+    <div class="stat"><span>Current</span><b class="num">${w.cur!=null?esc(fmt(w.cur))+' lb':'—'}</b></div>
+    <div class="stat lost"><span>Lbs lost</span><b class="num" style="color:${w.lost>0?'var(--ok)':w.lost<0?'var(--bad)':'inherit'}">${lostTxt(w.lost)}</b></div></div>`})()}</div>`}).join('');
 }
 function renderHabits(){
   const box=$('#habits');
@@ -330,6 +344,14 @@ function renderBoardOnly(){renderBoard();const s=score(daysOf(myName),today).byD
 function go(d){sel=clampD(d);render()}
 $('#prev').onclick=()=>go(addDays(sel,-1));$('#next').onclick=()=>go(addDays(sel,1));
 $('#date').addEventListener('change',e=>{if(e.target.value)go(e.target.value)});
+
+// ---------- starting weight ----------
+let startLocal=null,stTimer=0,stFlight=0;
+function renderStart(){const c=$('#startCard');c.hidden=!myName;if(!myName)return;const i=$('#stIn');if(document.activeElement!==i&&!stTimer){const w=wInfo(myName);i.value=w.start!=null?w.start:''}}
+function saveStart(){stTimer=0;if(!myEmail)return;const v=startLocal===''||startLocal==null?null:+startLocal;pending++;stFlight++;failed=false;setSave();
+  chain=chain.then(async()=>{const {error}=await sb.from('challenge_profiles').upsert({email:myEmail,start_weight:v},{onConflict:'email'});if(error)throw error}).then(()=>{pending--;stFlight--;setSave()},e=>{pending--;stFlight--;failed=true;setSave();console.error(e)})}
+$('#stIn').addEventListener('input',e=>{const v=parseFloat(e.target.value);startLocal=isFinite(v)&&v>0?String(v):'';clearTimeout(stTimer);stTimer=setTimeout(saveStart,700);renderBoard()});
+$('#stIn').addEventListener('blur',()=>{if(stTimer){clearTimeout(stTimer);saveStart()}});
 
 // ---------- calendar ----------
 function renderCal(){
@@ -386,7 +408,7 @@ function renderResults(){
   // weights
   const fris=DAYS.filter(isFri),W={};
   for(const n of PEOPLE){const d=daysOf(n);W[n]=fris.map(f=>d[f]&&d[f].wt!=null&&f<=today?+d[f].wt:null)}
-  const chg=n=>{const v=W[n].filter(x=>x!=null);return v.length<2?'—':(v[v.length-1]-v[0]>0?'+':'')+fmt(Math.round((v[v.length-1]-v[0])*10)/10).replace('−','−')+' lb'};
+  const chg=n=>{const v=W[n].filter(x=>x!=null);return v.length<2?'—':(v[v.length-1]-v[0]>0?'+':'')+fmt(Math.round((v[v.length-1]-v[0])*10)/10)+' lb'};
   $('#results').innerHTML=`
   <div class="card"><h2>Totals</h2><p class="mute small" style="margin:4px 0 8px">${el?`Through day ${Math.min(el,NDAYS)} of ${NDAYS}. Percentages count habit days out of days elapsed; unlogged days count as not done.`:'The challenge has not started, so there is nothing recorded yet.'}</p>
   <div class="scroll"><table class="tbl"><thead><tr><th></th>${PEOPLE.map(n=>`<th style="color:${COLORS[n]}">${n}</th>`).join('')}</tr></thead><tbody>${rows.map(([l,f])=>`<tr><td>${l}</td>${PEOPLE.map(n=>`<td class="num">${f(n)}</td>`).join('')}</tr>`).join('')}</tbody></table></div></div>
@@ -394,12 +416,14 @@ function renderResults(){
   <div class="card"><h2>Weekly points</h2>${key}<div style="margin-top:10px">${S.Ryan.weeks.map((_,w)=>`<div class="wkrow"><span class="mute">Week ${w+1}</span><div class="b2">${PEOPLE.map(n=>`<div style="--c:${COLORS[n]}">${bar(S[n].weeks[w].pts,S[n].weeks[w].max)}</div>`).join('')}</div><span class="num" style="text-align:right">${PEOPLE.map(n=>S[n].weeks[w].logged?fmt(S[n].weeks[w].pts):'—').join(' · ')}<span class="mute">/${S.Ryan.weeks[w].max}</span></span></div>`).join('')}</div></div>
   <div class="card"><h2>Friday weigh-ins</h2>${key}<div class="fig" style="min-height:200px"><svg id="wSvg"></svg></div>
   <div class="scroll"><table class="tbl" style="margin-top:8px"><thead><tr><th>Friday</th>${PEOPLE.map(n=>`<th>${n}</th>`).join('')}</tr></thead><tbody>${fris.map((f,i)=>`<tr><td>${fmtD(f,{month:'short',day:'numeric'})}</td>${PEOPLE.map(n=>`<td class="num">${W[n][i]!=null?esc(fmt(W[n][i])):f>today?'':'<span class="mute">not recorded</span>'}</td>`).join('')}</tr>`).join('')}
-  <tr><td><b>Change from first</b></td>${PEOPLE.map(n=>`<td class="num"><b>${esc(chg(n))}</b></td>`).join('')}</tr></tbody></table></div></div>`;
+  <tr><td>Change from first weigh-in</td>${PEOPLE.map(n=>`<td class="num">${esc(chg(n))}</td>`).join('')}</tr>
+  <tr><td>Starting weight</td>${PEOPLE.map(n=>{const w=wInfo(n);return `<td class="num">${w.start!=null?esc(fmt(w.start))+' lb':'<span class="mute">not set</span>'}</td>`}).join('')}</tr>
+  <tr><td><b>Lbs lost from start</b></td>${PEOPLE.map(n=>`<td class="num"><b>${esc(lostTxt(wInfo(n).lost))}</b></td>`).join('')}</tr></tbody></table></div></div>`;
   const lastI=Math.min(NDAYS-1,idx(today));
   const cum=PEOPLE.map(n=>{let c=0;const pts=[];if(lastI>=0)for(let i=0;i<=lastI;i++){const b=S[n].byDay[DAYS[i]];c+=b?b.pts:0;pts.push([i+1,r2(c)])}return{color:COLORS[n],pts}});
   cum.xMin=1;cum.xMax=NDAYS;cum.zero=true;cum.ticks=[[1,'Day 1'],[30,'30'],[60,'60']];chart($('#cumSvg'),cum);
-  const ws=PEOPLE.map(n=>({color:COLORS[n],pts:W[n].map((v,i)=>v==null?null:[i,v]).filter(Boolean)}));
-  ws.xMin=0;ws.xMax=fris.length-1;ws.ticks=[[0,fmtD(fris[0],{month:'short',day:'numeric'})],[fris.length-1,fmtD(fris[fris.length-1],{month:'short',day:'numeric'})]];chart($('#wSvg'),ws);
+  const ws=PEOPLE.map(n=>{const st=wInfo(n).start;return {color:COLORS[n],pts:[...(st!=null?[[-1,st]]:[]),...W[n].map((v,i)=>v==null?null:[i,v]).filter(Boolean)]}});
+  ws.xMin=-1;ws.ticks0=1;ws.xMax=fris.length-1;ws.ticks=[[-1,'Start'],[fris.length-1,fmtD(fris[fris.length-1],{month:'short',day:'numeric'})]];chart($('#wSvg'),ws);
 }
 
 // ---------- rules ----------
@@ -420,9 +444,11 @@ let loading=false;
 async function load(){
   if(!sb||!myEmail||loading)return;loading=true;
   try{
-    const [en,ru]=await Promise.all([sb.from('challenge_entries').select('*').gte('day',START).lte('day',END),sb.from('challenge_rules').select('*').eq('id',1).maybeSingle()]);
+    const [en,ru,pr]=await Promise.all([sb.from('challenge_entries').select('*').gte('day',START).lte('day',END),sb.from('challenge_rules').select('*').eq('id',1).maybeSingle(),sb.from('challenge_profiles').select('*')]);
     if(en.error)throw en.error;
     for(const n of PEOPLE)people[n]={days:{}};
+    if(!pr.error)for(const r of pr.data||[]){const n=EMAILS[String(r.email).toLowerCase()];if(n)people[n].start=r.start_weight==null?null:+r.start_weight}
+    if(startLocal!=null&&!stTimer&&!stFlight&&String(people[myName].start??'')===String(startLocal===''?'':+startLocal))startLocal=null;
     for(const r of en.data||[]){const n=EMAILS[String(r.email).toLowerCase()];if(n)people[n].days[String(r.day).slice(0,10)]=norm(r)}
     for(const k in local){const srv=people[myName].days[k];if(srv&&same(srv,local[k])&&!timers[k]&&!inFlight[k])delete local[k]}
     if(!ru.error&&ru.data){const next={};for(const [k] of RULES)next[k]=ru.data[k]||'';rules=next}
